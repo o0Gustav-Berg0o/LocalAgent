@@ -33,8 +33,24 @@ Every lesson folder has the same four files:
 | `exercises.md` | Step-by-step lab with checkpoints, observe questions, and discussion. Long on purpose. |
 | `quiz.md` | Questions with an answer key and a scoring guide. |
 | `review-checklist.md` | Things you can check, not things you believe. |
+| `starter/` | **Given code**: complete `.cs` files, in the same folders as in your project. You copy them in (see "Write it, or given" below). |
+| `finished/` | **The solution**: every file you write or change in the lesson, as it looks when all exercises are done. For when you are stuck: try first, then compare. |
 
 Each lesson has one visual or user-experience item, so the work stays concrete. The list is in [OUTLINE.md](OUTLINE.md).
+
+## Write it, or given
+
+This course teaches how a coding agent works: the loop, tools, context, memory, permissions, and the safety gates around them. Code that does not teach that, such as console screens, JSON files, or reading the machine's hardware, is given, so your time goes to the learning goals. Every piece of code in a lesson is one of three kinds, and the exercise says which:
+
+| Kind | What you do | Examples |
+|---|---|---|
+| **Write it** | The learning goal. You write it from the shell and the checkpoints. | the agent loop and streaming, tool definitions, context assembly, token budget and compaction, permission rules, approval gates, path containment, the shell allowlist, subagents, the MCP client |
+| **Given** | Copy the file from the lesson's `starter/` folder into the same folder in your project, then answer the Observe questions about it. Reading it is part of the lesson; typing it is not. | the working indicator, config load and save, console menus and prompts, diff rendering, session files, the machine scanner |
+| **Optional** | Given code you may write yourself instead, from the shell in the exercise. | any given file, for practice |
+
+**Stuck?** Each lesson's `finished/` folder holds the solution: every file you write or change in that lesson, complete, at the same path as in your project. Given files are not repeated there, unless the lesson changes one. Read it to get unstuck, then close it and write your own: copying the solution skips the part of the lesson that teaches.
+
+Both folders are built lesson by lesson by [`starter-check/check.ps1`](starter-check/README.md), so a file that does not compile is caught before you copy or read it. The `starter/` and `finished/` folders exist for Lessons 1 to 3 so far; the other lessons get theirs one at a time, in the order of the fast track below.
 
 ## Module map
 
@@ -78,6 +94,37 @@ Each module is a folder. It has an overview (`README.md`) and its lessons inside
 
 Each lesson is planned for about three hours: reading, lab, and reflection. Module 1 and the capstone are longer. Plan a weekend for each module if you work evenings.
 
+## Fast track
+
+If your time is short, take the lessons that teach how the agent works, and come back to the rest later. Lesson 1 builds the product's installer, so on the fast track you only take its minimum: four given pieces, about 30 minutes ([Lesson 1, "Two ways through this lesson"](module-1-setup/01-first-run-setup/exercises.md)).
+
+| Lesson | Fast track | What you write | What is given |
+|---|---|---|---|
+| 01 First-run setup | minimum only | (nothing on the fast track) | the slash-command registry, the main and working folders; on the full track also the machine scanner |
+| 02 Streaming and feedback | core | streaming the answer, keeping partial text out of the history, tool calls that arrive in pieces, what a cancel leaves in the history | the working indicator, the Esc watcher, the timing line |
+| 03 Provider and config file | core | the provider interface, the local and the fake provider, the context-size rule, reading the config | the config record, loader and validator, the atomic file write, connection-error messages |
+| 04 Settings menu | later | effort levels and output style, which change what the model is asked | the settings store and the menu |
+| 05 Read-only tools | core | path containment, the list, read, and search tools | binary-file detection |
+| 06 Permissions | core | rules, modes, the permission engine, the checked tool call | the ask prompt, the decision log |
+| 07 Write with approval | core | write proposals and applying them safely | diff rendering, file fingerprints |
+| 08 Edit and undo | core | the edit tool and multi-step edits | the snapshot store, `/undo` |
+| 09 Shell tool | core | the allowlist | the command runner with timeouts, the shell config |
+| 10 Context budget | core | the context meter, token estimate, budget, and thresholds | |
+| 11 Compaction | core | placeholders, the summary format, the compactor | `/compact` |
+| 12 Project memory | core | project instructions, memory notes and the tool that proposes them | the git status reader, the secret check, `/memory` |
+| 13 Sessions | later | what is restored on resume | session files, the session index |
+| 14 Code mode and cowork | core | modes, the plan parser, the cowork runner | the plan file, the gate prompt |
+| 15 Shared notes and handoff | later | the handoff checker | the notes reader, the handoff records |
+| 16 Skills | core | the skill index and the load-skill tool | |
+| 17 Custom commands | later | expanding a command into a prompt | the command loader |
+| 18 Hooks | later | running hooks around tool calls | the hook loader |
+| 19 Subagents | core | the subagent spec, its result, the runner | |
+| 20 MCP client | core | the MCP connection | the server config |
+| 21 API separation | later | the contract between core and frontend, the approval broker | the recording sink |
+| 22 Downloads | later | the host policy and the fetcher | page-to-text conversion |
+| 23 Packaging | later | (a release, not code) | |
+| 24 Capstone | core | measuring the agent on a sample project | |
+
 ## Project layout
 
 The app is organised in feature slices: one folder per feature under `Features/`, and a `Shared/` folder for code that two or more slices use. Logic files never call `Console`; screen files (names ending in `Screen`, `Prompt`, `Menu`, `Wizard`, or `Command`) draw and read input. Each lesson's exercises say which folder its code goes in. The layout and its five rules are in [Module 1, Lesson 1, section 3.10](module-1-setup/01-first-run-setup/README.md). In Module 7, Lesson 21, the logic files move into `LocalAgent.Core` with the same folders and namespaces, and the screen files stay in the console app.
@@ -88,4 +135,4 @@ The app is organised in feature slices: one folder per feature under `Features/`
 - **Consent before action:** downloads, writes, and commands need a yes from the user. Reading and scanning do not.
 - **No secrets in files:** the config file and memory files hold non-secret values only.
 - **Measure every change:** each lesson that changes behaviour adds to the eval set or runs it, so you can see the effect in numbers.
-- **Code shells, not solutions:** each exercise shows the types and method signatures you write, with comments on what each part must do. The bodies throw `NotImplementedException`, so the project builds while you work. You write the bodies.
+- **You write what the lesson teaches; the rest is given:** for code you write, each exercise shows the types and method signatures, with comments on what each part must do. The bodies throw `NotImplementedException`, so the project builds while you work. You write the bodies. Given code comes complete, in the lesson's `starter/` folder (see "Write it, or given" above).

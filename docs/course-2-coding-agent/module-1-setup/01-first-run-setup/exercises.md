@@ -2,6 +2,16 @@
 
 Work through the exercises in order. Each one ends with a **Checkpoint**: a result you must see before you continue. If the checkpoint fails, fix it before moving on, because later exercises depend on it.
 
+## Two ways through this lesson
+
+This lesson builds the product's installer: it reads the machine, asks, suggests, and downloads. Little of it is about how an agent works, so you can choose (course README, "Fast track").
+
+**Minimum (about 30 minutes).** Do Exercise 0, then copy the minimum from [starter/](starter/README.md): the slash-command registry, and the main and working folders. Later lessons need nothing else from this lesson. Then go on to Lesson 2. The machine scanner is in `starter/` too, ready to copy, if you want `/scan`.
+
+**Full track.** Work through all the exercises below. Exercise 2, Parts B and C are given: copy [MachineInfo.cs](starter/Features/FirstRun/MachineInfo.cs) and [MachineScanner.cs](starter/Features/FirstRun/MachineScanner.cs), and answer the Observe questions about them. You may write them yourself instead, from the shells. The other parts are yours to write. The ones that carry this lesson's safety rules matter most: the model suggestion (Exercise 3), the guarded download (Exercise 6), and the working-folder rules (Exercise 7).
+
+**Stuck?** [finished/](finished/) holds the full track's solution: every file the exercises ask you to write, and the `Program.cs` that wires them. Comments in each file name the exercise they answer. Try first, then compare.
+
 **Before you start**
 - **Where the code goes:** `Features/FirstRun/` and `Features/Workspace/`. `AppConfig`, `ConfigStore`, the guarded download, and the `ISlashCommand` interface go in `Shared/`, because later lessons use them. Read README section 3.10, the layout and its rules, before Exercise 2.
 - Run `git status` in the app's repository. Start from a clean state, or make a branch, so you can return to the old version.
@@ -211,6 +221,8 @@ if (Test-Path -LiteralPath "$ollama\manifests") {
 
 ### Part B: define the typed object
 
+**Given:** [starter/Features/FirstRun/MachineInfo.cs](starter/Features/FirstRun/MachineInfo.cs). Copy it, read it, and go on to Part C. The text below explains it, and is the shell if you write it yourself.
+
 Create `Features/FirstRun/MachineInfo.cs`. The object holds the facts, not the decisions. Decisions come in Exercise 3. The `Sources` dictionary holds, for each fact, where it was read. The verify screen in Part E shows it.
 
 ```csharp
@@ -246,6 +258,8 @@ public record FoundModel(string Name, string Path, double? SizeGb, string Source
 *Why nullable fields:* a machine can be missing any of these facts. A field that is not nullable forces you to invent a value, and an invented value is worse than "unknown", because the suggestion table will treat it as true.
 
 ### Part C: write the scanner with fallbacks
+
+**Given:** [starter/Features/FirstRun/MachineScanner.cs](starter/Features/FirstRun/MachineScanner.cs), with [ScanCommand.cs](starter/Features/FirstRun/ScanCommand.cs) for `/scan`. Copy them, add the `System.Management` package, and run the checkpoint below. Then answer the Observe questions in [starter/README.md](starter/README.md). Writing the scanner yourself is optional: the shell and the rules below are for that.
 
 Create `Features/FirstRun/MachineScanner.cs`. Each fact has a primary source and a fallback. Every source is wrapped in its own `try`, so one failure does not hide the others.
 
@@ -1157,37 +1171,9 @@ public static class RecentFolders
 ]
 ```
 
-7. **`/folder` during a session.** It asks the same question again. A change ends the current session and starts a new one in the new folder, because a session belongs to one folder (Module 4, Lesson 13). Every new slash command in this course is a class in its slice (README section 3.10). This lesson adds the interface and the first two commands. `CommandHelper` keeps the commands from the RAG course, and hands every other name to the registered commands:
+7. **`/folder` during a session.** It asks the same question again. A change ends the current session and starts a new one in the new folder, because a session belongs to one folder (Module 4, Lesson 13). Every new slash command in this course is a class in its slice (README section 3.10). This lesson adds the interface and the first two commands. `CommandHelper` keeps the commands from the RAG course, and hands every other name to the registered commands.
 
-```csharp
-// Shared/Commands/ISlashCommand.cs
-namespace LocalAgent.Shared.Commands;
-
-public interface ISlashCommand
-{
-    string Name { get; }          // without the slash, for example "setup"
-    string Description { get; }   // one line, shown in /help
-
-    // arguments is the text after the name, or "".
-    Task RunAsync(string arguments, CancellationToken cancellationToken);
-}
-```
-
-```csharp
-// In CommandHelper. The cases from the RAG course stay as they are.
-private readonly Dictionary<string, ISlashCommand> _commands = new(StringComparer.OrdinalIgnoreCase);
-
-// Called once per command from Program.cs. A duplicate name is a programming error, so it throws.
-public void Register(ISlashCommand command) => _commands.Add(command.Name, command);
-
-// Called from the default branch of the existing switch (or the last else). False: unknown name.
-public async Task<bool> TryRunRegisteredAsync(string name, string arguments, CancellationToken cancellationToken)
-{
-    if (!_commands.TryGetValue(name, out var command)) return false;
-    await command.RunAsync(arguments, cancellationToken);
-    return true;
-}
-```
+**Given:** the interface and the registry are in `starter/`: [ISlashCommand.cs](starter/Shared/Commands/ISlashCommand.cs) and [CommandHelper.Registry.cs](starter/Shared/Commands/CommandHelper.Registry.cs). The RAG course's `CommandHelper` is a `static` class, so the registry is the other half of it: add `partial` to `CommandHelper`, and change its `default` branch as the file's first comment shows. If you took the minimum track, you have them already.
 
 Start the two commands from these shells:
 
@@ -1224,13 +1210,13 @@ public sealed class FolderCommand(string mainFolder, Action<string> startSession
 Register both in `Program.cs`, one line each:
 
 ```csharp
-commands.Register(new SetupCommand(() => config, result =>
+CommandHelper.Register(new SetupCommand(() => config, result =>
 {
     config = result.Config;
     ConfigStore.Save(config);
     ScanStore.Save(result.Scan);
 }));
-commands.Register(new FolderCommand(config.MainFolder, folder => { /* end this session, start one in folder */ }));
+CommandHelper.Register(new FolderCommand(config.MainFolder, folder => { /* end this session, start one in folder */ }));
 ```
 
 **Checkpoint:**

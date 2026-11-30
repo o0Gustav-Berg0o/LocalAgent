@@ -2,8 +2,18 @@
 
 Work in order. Each exercise ends with a **Checkpoint**.
 
+**What you write, and what is given** (course README, "Write it, or given")
+
+| Write it: the learning goal | Given: copy from [starter/](starter/README.md) |
+|---|---|
+| the provider interface and `LocalLlamaProvider` (Exercise 1), the fake provider (2), which values belong in the config (0 and 3), reading the config in `Program.cs` (4), the context-size rule (6), catching errors in your provider (7) | `AppConfig`, `ConfigStore`, `ConfigValidator` (with a marked place for your rule), `AtomicFile`, `ProviderErrors` |
+
+Copy the given files before Exercise 4, and answer the Observe questions in [starter/README.md](starter/README.md).
+
+**Stuck?** [finished/](finished/) holds the solution: the provider interface and both providers, the validator with your rule, `AgentLoop.cs`, and `Program.cs`. Comments name the exercise each part answers. Try first, then compare.
+
 **Before you start**
-- **Where the code goes:** `Shared/Providers/` for the provider interface and both providers, because the loop and later slices use them. `ConfigValidator` goes in `Shared/Config/`, and the new `AtomicFile` in `Shared/Files/`.
+- **Where the code goes:** `Shared/Providers/` for the provider interface and both providers, because the loop and later slices use them. The given `AppConfig`, `ConfigStore` and `ConfigValidator` go in `Shared/Config/`, `AtomicFile` in `Shared/Files/`, and `ProviderErrors` in `Shared/Providers/`.
 - Start from a clean git state, with the Lesson 2 streaming loop working.
 - Start the chat `llama-server` on port 8080. Note the context size you started it with. You will need it in Exercise 6.
 - Keep your Lesson 1 table of hardcoded values to hand.
@@ -136,21 +146,23 @@ public sealed class FakeProvider(string answer = "This answer comes from the fak
 
 ## Exercise 3 — Design the config file
 
-**Goal:** decide the fields, their types, their defaults, and their validation rules before you write any loader code.
+**Goal:** know the fields, their types, their defaults, and their validation rules, and decide what stays out of the file.
+
+The loader and the validator are given, so this exercise is about reading their decisions and checking them against your Exercise 0 table, not about inventing them.
 
 **Do**
 
-1. Create `config-design.md` in the app folder. For each setting from Exercise 0, write a row:
+1. Create `config-design.md` in the app folder. Read the given `AppConfig.cs` and `ConfigValidator.cs`, and write a row for each field:
 
 ```text
 Field            Type     Default              Valid range or format                   If invalid
 chatEndpoint     string   http://localhost:8080/v1   must start with http:// or https://  warn, use default
 chatModel        string   qwen3-vl-4b          non-empty, no spaces                    warn, use default
-contextSize      int      8192                 512 to 131072                           warn, use default
+contextSize      int      8192                 512 to 1048576                          warn, use default
 timeoutSeconds   int      300                  10 to 3600                              warn, use default
 ```
 
-2. Add a row for each other field from Exercise 0.
+2. Check the table against your Exercise 0 list. A value you marked **move to config** that has no field is a gap: add the field to `AppConfig`, its default to `Defaults`, and its rule to the validator, and write down why.
 3. Add a section called **Fields we will not store**, and list the secrets and machine facts you chose not to put in the file, with a reason for each.
 4. Add a section called **Version**, and decide what the `version` field means and what the app does when it is missing.
 
@@ -166,40 +178,17 @@ timeoutSeconds   int      300                  10 to 3600                       
 
 **Do**
 
-1. Extend the `AppConfig` record from Module 1, Lesson 1 with any field from your design that is not yet there.
-2. Make sure `ConfigStore.Load()` returns defaults when the file does not exist, as in Module 1.
-3. Make sure `ConfigStore.Save()` writes indented JSON, and writes to a temporary file first, then renames it. This is the same rule as the download in Module 1, applied to the config, so a crash during a write cannot leave a half-written file.
-
-The new fields and the new `Save`:
+1. **Given:** copy `AppConfig.cs`, `ConfigStore.cs` and `ConfigValidator.cs` to `Shared/Config/`, and `AtomicFile.cs` to `Shared/Files/`, from [starter/](starter/README.md). `ConfigStore.Load()` returns the defaults when the file does not exist. `ConfigStore.Save()` writes indented JSON through `AtomicFile`: a temporary file first, then one rename, so a crash during a write cannot leave a half-written file. This is the same rule as the download in Module 1, applied to the config. The settings store (Lesson 4) and the plan file (Lesson 14) reuse `AtomicFile`, and the write tools (Lesson 7) build their extra checks around the same idea.
+2. **Write it:** at the start of `Main`, load the config and print its warnings:
 
 ```csharp
-public record AppConfig(
-    // ...every field from Module 1, Lesson 1...
-    int TimeoutSeconds          // new, from config-design.md. Give it a value in Defaults too.
-);
-
-// In ConfigStore, Save becomes: serialize with the options from Module 1, then AtomicFile.Write.
+var (config, warnings) = ConfigStore.Load();
+foreach (var warning in warnings)
+    Console.WriteLine($"[config] {warning}");
 ```
 
-The temporary-file rule goes in one shared helper. The settings store (Lesson 4) and the plan file (Lesson 14) reuse it, and the write tools (Lesson 7) build their extra checks around the same idea:
-
-```csharp
-// Shared/Files/AtomicFile.cs
-namespace LocalAgent.Shared.Files;
-
-public static class AtomicFile
-{
-    public static void Write(string path, byte[] content)
-    {
-        var tempPath = path + ".tmp";
-        // 1. Write content to tempPath, in the same folder as path.
-        // 2. File.Move(tempPath, path, overwrite: true). The replace is one step.
-        // 3. On any exception: delete tempPath if it exists, then rethrow. The old file is untouched.
-        throw new NotImplementedException(); // students write this
-    }
-}
-```
-4. Replace every value from Exercise 0 that is marked **move to config** with a read from the loaded config.
+3. If there is no `settings.json` yet, save the defaults once, so you have a file to edit: `ConfigStore.Save(config)`.
+4. **Write it:** replace every value from Exercise 0 that is marked **move to config** with a read from `config`, for example `config.ChatEndpoint` where `Program.cs` had `http://localhost:8080/v1`.
 5. Delete the copies marked **delete (duplicate)**.
 
 **Checkpoint**
@@ -215,37 +204,18 @@ public static class AtomicFile
 
 **Do**
 
-1. Create `Shared/Config/ConfigValidator.cs`. It takes the loaded config and returns two things: a corrected config, and a list of warnings. Each warning names the field, the value that was rejected, and the default that was used. Move the rules from `ConfigStore.Validate` (Module 1) here, so there is one place for them:
+1. **Given:** `ConfigValidator.cs` from [starter/](starter/README.md). It takes the loaded config and returns a corrected config and a list of warnings. Each warning names the field, the value that was rejected, and the value used instead. `ConfigStore.Load` calls it, so the warnings you print in Exercise 4 already include its findings.
+2. Read the rules, and compare each one with its row in `config-design.md`. A rule looks like this:
 
 ```csharp
-namespace LocalAgent.Shared.Config;
-
-public static class ConfigValidator
+if (!IsHttpAddress(config.ChatEndpoint))
 {
-    // One rule per row of config-design.md. Never throws, and never writes the file.
-    // The corrected config is used in memory only, until the user saves.
-    public static (AppConfig Config, IReadOnlyList<string> Warnings) Validate(AppConfig config)
-    {
-        var warnings = new List<string>();
-        // One block per field, in the order of the design table (step 2).
-        throw new NotImplementedException(); // students write this
-    }
-}
-```
-2. Write one rule per field, following your design table. A rule looks like this:
-
-```csharp
-// Each rule either accepts the value, or returns a fallback and a warning.
-// The validator never throws; the app must start with any file content.
-if (!Uri.TryCreate(config.ChatEndpoint, UriKind.Absolute, out var uri)
-    || (uri.Scheme != "http" && uri.Scheme != "https"))
-{
-    warnings.Add($"chatEndpoint '{config.ChatEndpoint}' is not an http(s) address; using the default.");
-    config = config with { ChatEndpoint = AppConfig.Defaults.ChatEndpoint };
+    Reject("chatEndpoint", config.ChatEndpoint, d.ChatEndpoint);
+    config = config with { ChatEndpoint = d.ChatEndpoint };
 }
 ```
 
-3. Call the validator right after loading, and print the warnings before the app starts.
+3. If a rule disagrees with your design, decide which one is right, change the other, and write down why.
 4. Write a test file, or a list of files, that you use to check the validator. Make one file per invalid case (missing brace, wrong type, out-of-range number, unknown field). A file for each rule in the design table is the goal.
 
 **Read this carefully.** The validator must accept unknown fields. A file written by a newer version may hold fields this version does not know, and ignoring them is the safe behaviour. Rejecting them would stop the app for a harmless reason.
@@ -265,8 +235,8 @@ if (!Uri.TryCreate(config.ChatEndpoint, UriKind.Absolute, out var uri)
 
 **Do**
 
-1. Add a field `serverContextSize` to the config, separate from `contextSize`. Default it to the same value as `contextSize`.
-2. In the validator, add a rule: if `contextSize` is greater than `serverContextSize`, add a warning that says the app is configured for more tokens than the server accepts, and suggest the fix in one line.
+1. The field `serverContextSize` is already in the given `AppConfig`, separate from `contextSize`. When the file does not have it, `ConfigStore` and the validator make it the same value as `contextSize`. Read how.
+2. **Write it:** in the validator, at the place marked "Exercise 6", add the rule: if `contextSize` is greater than `serverContextSize`, add a warning that says the app is configured for more tokens than the server accepts, and suggest the fix in one line. Keep both values.
 3. Print the two values at startup, on one line, for example: `context: app 8192, server 8192`.
 4. Test the rule by setting `contextSize` to 16384 and `serverContextSize` to 8192. The warning must appear, and the app must still start.
 
@@ -284,30 +254,21 @@ if (!Uri.TryCreate(config.ChatEndpoint, UriKind.Absolute, out var uri)
 
 **Do**
 
-1. In `LocalLlamaProvider`, catch the connection-level errors, and turn each into a message with three parts: the endpoint, the kind of failure, and one line of advice.
-2. Map the kinds of failure to advice:
-   - connection refused → the server is not running, and the port may be wrong,
-   - timeout → the server is busy or starting, or the answer is very long; the setting `timeoutSeconds` controls this,
-   - not found (404) → the endpoint path is wrong, usually a missing `/v1`,
-   - anything else → show the message, and suggest checking the server log.
-3. Make the provider rethrow a typed exception with this message, so the loop can show it without a stack trace.
+The message itself is given: `ProviderErrors.Describe(error, endpoint)` in [starter/Shared/Providers/ProviderErrors.cs](starter/Shared/Providers/ProviderErrors.cs) returns a `ProviderException` with three parts: the endpoint, the kind of failure, and one line of advice. It maps:
+- connection refused → the server is not running, and the port may be wrong,
+- timeout → the server is busy or starting, or the answer is very long; the setting `timeoutSeconds` controls this,
+- not found (404) → the endpoint path is wrong, usually a missing `/v1`,
+- anything else → the message, and a suggestion to check the server log.
 
-Start from these shells:
+**Do** (write it)
 
-```csharp
-// The message is for the user: the endpoint, the kind of failure, and one line of advice.
-// The loop catches this type and prints Message only.
-public sealed class ProviderException(string message, Exception inner) : Exception(message, inner);
-
-// In LocalLlamaProvider: the one place that turns a low-level error into a ProviderException.
-private ProviderException Describe(Exception error)
-{
-    // A refused connection, a timeout, a 404, and anything else: map each to the advice in step 2.
-    throw new NotImplementedException(); // students write this
-}
-```
+1. In `LocalLlamaProvider.StreamAsync`, catch the errors from the client, and throw `ProviderErrors.Describe(error, endpoint)` instead.
+2. Do not describe a cancel the user asked for. When the cancellation token is cancelled (Esc, Lesson 2), let the `OperationCanceledException` through unchanged; the loop already handles it.
+3. In the loop, catch `ProviderException` and print its `Message` only, without a stack trace.
 
 A trap: C# does not allow `yield return` inside a `try` block that has a `catch`. If `StreamAsync` is an async iterator, move to the next update inside the `try`, and `yield return` it after the `try`.
+
+Another trap, on Windows: connecting to a closed local port takes about two seconds, because Windows tries again before it reports "refused". With a very short `timeoutSeconds`, the timeout comes first, and the message says "timed out" instead.
 
 **Checkpoint:** stop the server, ask a question, and read the message. It names the port, says "connection refused", and suggests starting the server. Start the server again and the question works.
 
@@ -359,4 +320,4 @@ Work through this table. Record a result for each row.
 
 ## Time check
 
-If you are past the planned time, finish Exercises 4 and 5. A config that loads but does not validate is worse than a hardcoded value, because it looks trustworthy.
+If you are past the planned time, finish Exercises 1, 2 and 4: the provider interface, the fake provider, and the config read in `Program.cs`. The loader and the validator are given, so a config that loads but does not validate cannot happen here; that would be worse than a hardcoded value, because it looks trustworthy.

@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The project check.ps1 copies into each lesson's build folder, next to that lesson's code.
+    A library: nothing runs. Every .cs file in the folder is compiled.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- The scanner is Windows-only on purpose; the course targets Windows. -->
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <RootNamespace>LocalAgent</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Lesson 1: the machine scanner reads RAM through WMI. -->
+    <PackageReference Include="System.Management" Version="11.0.0" />
+    <!-- Lesson 2 onward: the chat types, and the client library. The same versions as the app. -->
+    <PackageReference Include="Microsoft.Extensions.AI" Version="10.11.0" />
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.11.0" />
+  </ItemGroup>
+
+</Project>

@@ -2,8 +2,18 @@
 
 Work in order. Each exercise ends with a **Checkpoint**. Do not continue until it passes.
 
+**What you write, and what is given** (course README, "Write it, or given")
+
+| Write it: the learning goal | Given: copy from [starter/](starter/) |
+|---|---|
+| streaming the answer (Exercise 2), keeping partial text out of the history (3), tool calls that arrive in pieces (4), when the indicator starts and stops (5), what a cancel leaves in the history (6), measuring the three times (7), display versus history (8) | [ConsoleFeedback.cs](starter/Agent/ConsoleFeedback.cs): the working indicator and the Esc watcher. [TurnTiming.cs](starter/Agent/TurnTiming.cs): the timing line |
+
+Copy both given files into `Agent/` before Exercise 5. Read them: the comment at the top of `ConsoleFeedback.cs` shows how the loop uses them.
+
+**Stuck?** [finished/](finished/) holds `AgentLoop.cs` and `Program.cs` as they are after the last exercise. Comments name the exercise each part answers. Try first, then compare.
+
 **Before you start**
-- **Where the code goes:** `Agent/AgentLoop.cs` from the RAG course, plus `Agent/TurnTiming.cs`. There is no slice in this lesson: the loop is what wires the slices together. The indicator and the Esc watcher are screen code inside the loop for now. Module 7, Lesson 21 moves them out.
+- **Where the code goes:** `Agent/AgentLoop.cs` from the RAG course, plus the two given files in `Agent/`. There is no slice in this lesson: the loop is what wires the slices together. The indicator and the Esc watcher are screen code next to the loop for now. Module 7, Lesson 21 moves them out.
 - Start from a clean git state, so you can return to the working version of the loop.
 - Start the chat `llama-server` (port 8080). The embedding server is not needed for this lesson.
 - Use a terminal you actually work in. Streaming output looks different in different terminals, and a lab that only works in one terminal is not finished.
@@ -158,33 +168,26 @@ Console.WriteLine();
 2. When the first text update arrives, stop the background task, clear the line, and write the answer on that line.
 3. Make sure the background task stops if the stream ends with no text (a tool-only answer), and also if an exception happens.
 
-Here is the structure. Fill in the details yourself:
+The indicator itself is given: `ConsoleFeedback.ShowWorkingIndicator` in [starter/Agent/ConsoleFeedback.cs](starter/Agent/ConsoleFeedback.cs). You write when it starts and stops. Here is the structure. Fill in the details yourself:
 
 ```csharp
-using var cts = new CancellationTokenSource();
-var indicator = ShowWorkingIndicator(cts.Token);   // writes "working Ns" every second
+using var indicatorStop = new CancellationTokenSource();
+var indicator = ConsoleFeedback.ShowWorkingIndicator(indicatorStop.Token);   // "working Ns" every second
 try
 {
-    // start the stream; on the first text update, call cts.Cancel() and clear the line
+    // start the stream; on the first text update: indicatorStop.Cancel(), then await indicator,
+    // so the line is clear before the first token is written
 }
 finally
 {
-    cts.Cancel();   // always stop the indicator, even after an exception
-}
-```
-
-The indicator itself:
-
-```csharp
-// Writes "working Ns" on the current line once a second, until the token is cancelled.
-// On cancel it clears the line and returns. It never writes after the cancel.
-private static Task ShowWorkingIndicator(CancellationToken cancellationToken)
-{
-    throw new NotImplementedException(); // students write this
+    indicatorStop.Cancel();   // always stop the indicator, even after an exception
+    await indicator;
 }
 ```
 
 **Read this carefully.** The `finally` block is the reason this works. Without it, an exception leaves the indicator running, and it writes over the next prompt.
+
+**Observe (given code):** in `ShowWorkingIndicator`, what does the `finally` block write, and why must the caller `await` the task before it writes the first token?
 
 **Checkpoint**
 - The indicator appears within a second of pressing Enter.
@@ -210,17 +213,9 @@ private static Task ShowWorkingIndicator(CancellationToken cancellationToken)
 3. Print a short line, for example `[cancelled]`, and return to the prompt.
 4. Make sure the next question works normally. A cancel must not leave the history in a broken state.
 
-Start from this shell:
+The watcher is given: `ConsoleFeedback.WatchForEscapeAsync` in [starter/Agent/ConsoleFeedback.cs](starter/Agent/ConsoleFeedback.cs). It cancels the `CancellationTokenSource` you hand it when Esc is pressed. You write the rest: pass that source's token to the streaming call, catch the cancellation, discard the partial text, and decide what the history holds. Start the watcher with its own stop source, next to the indicator's, and stop and `await` both in the `finally` block, as the comment at the top of the file shows.
 
-```csharp
-// Watches for Esc while an answer streams. The only code that reads keys during a stream
-// (README section 4.5). It checks Console.KeyAvailable, so it never blocks.
-// Esc: cancel the answer. It ends when stop is cancelled, which happens when the answer ends.
-private static Task WatchForEscapeAsync(CancellationTokenSource answer, CancellationToken stop)
-{
-    throw new NotImplementedException(); // students write this
-}
-```
+**Observe (given code):** the watcher reads every key pressed during a stream, not only Esc. What would happen to keys typed during a long answer if it did not? And why does it return at once when input is redirected?
 
 **Read this carefully.** Discarding the partial text means the history after a cancel looks as if the cancelled question was never answered for the model. The user's question stays in the history, so the model knows it was asked. Decide whether that is what you want, and write a sentence in your notes explaining why. (Hint: the alternative is to add a short assistant message such as "[cancelled by user]", which is clearer to the model.)
 
@@ -245,17 +240,7 @@ private static Task WatchForEscapeAsync(CancellationTokenSource answer, Cancella
 2. Record the time when the answer ends. The difference from the send time is total time, which includes any tool calls and their model calls.
 3. After the answer, print one line, for example: `[timing] first token 1.8s, total 14.2s, tools 3.1s`. Tool time is total time minus the model time you can attribute, so for this exercise, measure tool time directly around each tool call and add it up.
 
-Start from this shell:
-
-```csharp
-// One per turn, measured with Stopwatch. FirstToken is null for a tool-only answer.
-// Tools is the sum of the time measured around each tool call.
-public record TurnTiming(TimeSpan? FirstToken, TimeSpan Total, TimeSpan Tools)
-{
-    // "[timing] first token 1.8s, total 14.2s, tools 3.1s". Leave out a part that is null or zero.
-    public override string ToString() => throw new NotImplementedException(); // students write this
-}
-```
+The record that prints the line is given: [starter/Agent/TurnTiming.cs](starter/Agent/TurnTiming.cs). You write the measuring: three `Stopwatch` readings in `AgentLoop`, and `Console.WriteLine(new TurnTiming(firstToken, total, tools))` after the answer.
 
 **Read this carefully.** Measuring tool time directly is more reliable than subtracting. The model time includes network waiting and generation, and both are hard to split. The direct measurement is simple: start a stopwatch before each tool, stop it after.
 
