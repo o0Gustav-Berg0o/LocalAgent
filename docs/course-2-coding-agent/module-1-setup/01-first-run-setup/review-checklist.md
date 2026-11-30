@@ -18,9 +18,12 @@ Use this list before you mark the lesson complete. Each item is something you ca
 
 - [ ] The scan runs by itself, before the first question, and reports one tick line per probe through its `progress` callback. The scanner itself never calls `Console`.
 - [ ] On a first run, the scan gets `null` as its main folder, never the default. The agent's own folders are then not checked, and free space is read for every drive.
-- [ ] Each building block (`FindLlamaServer`, `ModelFolders`, `FindModels`, `FreeDiskByDrive`, `FindOllamaFolder`, `FindOllamaModels`, `CheckMainFolder`) can be called on its own, and at least one caller does that without a full scan.
+- [ ] Each building block (`FindLlamaServer`, `FindRunningLlamaServer`, `ModelFolders`, `FindModels`, `FreeDiskByDrive`, `FindOllamaFolder`, `FindOllamaModels`, `CheckMainFolder`) can be called on its own, and at least one caller does that without a full scan.
 - [ ] The scan uses only read-only commands and does not need administrator rights.
 - [ ] The scan makes no network call, runs no program it finds, and checks only the known model folders from README section 3.4 for model files, never the whole disk.
+- [ ] `llama-server` is looked for on `PATH`, then as a running program, then in the main folder's `llama.cpp` folder, and the source says which one found it.
+- [ ] A running `llama-server` is found by reading its path, not by starting anything, and a process the scan may not read is skipped with a reason.
+- [ ] I did not change `PATH` or any other setting on my machine to make the scan find something.
 - [ ] I can say, for each known model folder, which tool an end user would have used to fill it.
 - [ ] Model files stored as links show their real size, not 0 GB, and no `mmproj-*` file is listed as a model.
 - [ ] Ollama's models are listed by Ollama's name (`qwen3:4b`), read from its manifests, with their real size and the `blobs` file as the path.

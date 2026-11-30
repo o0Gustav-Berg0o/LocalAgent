@@ -338,9 +338,12 @@ namespace LocalAgent.Features.FirstRun
 
         // ---------- llama-server ----------
 
-        // PATH first, then the main folder's llama.cpp folder when a main folder is known. That is
-        // where the install guide tells the user to unzip it. Checks that the file exists. Never
-        // runs it (README section 3.4). Anywhere else, the user types the path in InstalledPrompt.
+        // The order from README section 3.4, and the first answer wins:
+        // 1. PATH, where package managers put it.
+        // 2. A llama-server that is already running, wherever it is installed.
+        // 3. The main folder's llama.cpp folder, where the install guide tells new users to put it.
+        // Checks that the file exists, or reads the path of a running program. Never starts it.
+        // Anywhere else, the user types the path in InstalledPrompt.
         public static string? FindLlamaServer(string? mainFolder, IDictionary<string, string>? sources = null)
         {
             // PATH is a list of folders separated by ';' on Windows.
@@ -358,6 +361,13 @@ namespace LocalAgent.Features.FirstRun
                 return onPath;
             }
 
+            var running = FindRunningLlamaServer(sources);
+            if (running is not null)
+            {
+                Note(sources, "llamaServerPath", "running process");
+                return running;
+            }
+
             if (mainFolder is not null && File.Exists(LlamaServerIn(mainFolder)))
             {
                 Note(sources, "llamaServerPath", "main folder");
@@ -365,9 +375,50 @@ namespace LocalAgent.Features.FirstRun
             }
 
             Note(sources, "llamaServerPath", mainFolder is null
-                ? "not found on PATH"
-                : "not found on PATH or in the main folder");
+                ? "not found on PATH or as a running program"
+                : "not found on PATH, as a running program, or in the main folder");
             return null;
+        }
+
+        // The program path of a llama-server that is already running, or null if none runs.
+        // Reading the path of a running process starts nothing, so it keeps the rule that the
+        // scan never runs a program it finds. The chat and embedding servers are usually the same
+        // program, so the first path that can be read is enough.
+        public static string? FindRunningLlamaServer(IDictionary<string, string>? sources = null)
+        {
+            // The process name is the file name without ".exe".
+            var processes = Process.GetProcessesByName("llama-server");
+            string? path = null;
+            var unreadable = 0;
+
+            foreach (var process in processes)
+            {
+                // Every Process holds an operating-system handle, so each one is disposed.
+                using (process)
+                {
+                    if (path is not null)
+                        continue;
+
+                    try
+                    {
+                        // MainModule is the program file the process was started from.
+                        var file = process.MainModule?.FileName;
+                        if (file is not null && File.Exists(file))
+                            path = file;
+                    }
+                    catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+                    {
+                        // Win32Exception: the process belongs to an administrator or another user.
+                        // InvalidOperationException: it stopped between the search and this line.
+                        unreadable++;
+                    }
+                }
+            }
+
+            if (unreadable > 0)
+                Note(sources, "llamaServerRunning", $"{unreadable} running llama-server process(es) could not be read");
+
+            return path;
         }
 
         // Where the install guide tells the user to unzip llama-server.

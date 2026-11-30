@@ -157,11 +157,15 @@ Get-PSDrive -PSProvider FileSystem | Select-Object Name, Free, Used
 # Is llama-server on the PATH? Prints nothing if it is not.
 where.exe llama-server
 
+# Is a llama-server running? Its Path is where it is installed. Prints nothing if none runs.
+Get-Process llama-server -ErrorAction SilentlyContinue | Select-Object Id, Path
+
 # Is it in the main folder's llama.cpp folder? Prints True or False.
 Test-Path "$env:USERPROFILE\LocalAgent\llama.cpp\llama-server.exe"
 
-# Is something already listening on the two endpoint ports?
-Get-NetTCPConnection -State Listen -LocalPort 8080,8081 -ErrorAction SilentlyContinue | Select-Object LocalPort
+# Is something already listening on the two endpoint ports, and which program is it?
+Get-NetTCPConnection -State Listen -LocalPort 8080,8081 -ErrorAction SilentlyContinue |
+    ForEach-Object { Get-Process -Id $_.OwningProcess } | Select-Object Id, ProcessName, Path
 
 # Model files in the known model folders (README section 3.4). A missing folder prints nothing.
 # If LLAMA_CACHE, HF_HUB_CACHE or HF_HOME is set on your machine, add that folder to the list.
@@ -197,6 +201,8 @@ if (Test-Path -LiteralPath "$ollama\manifests") {
 - Compare the `AdapterRAM` value with the real VRAM on your card (check the vendor's specification page or the `nvidia-smi` output). If they differ, write down by how much.
 - Which of the commands can fail on some machines? Which need no administrator rights?
 - Why does the `where.exe` check not run `llama-server` to ask its version? (Hint: section 3.4, the rule about programs the scan finds.)
+- Start both servers as in the RAG course, then run the `Get-Process` command again. Does it show where `llama-server` is installed, even if `where.exe` found nothing? Stop the servers, and run it once more.
+- The port command can show a process with an empty `Path`. Which processes are those, and why can't your account read their path? (Hint: try a port that a Windows service listens on.)
 - If you downloaded models with `llama-server -hf` in the RAG course, they are in the Hugging Face cache. What do `LinkType` and `Length` show for them? Where is the real file, and how big is it? (README section 5.12.)
 - Which of your own models, if any, are outside every folder in the list? An end user can have the same problem. Where in the wizard do they fix it?
 - If you have Ollama: why does the `*.gguf` command find nothing in its folder, while the manifest command lists models? Open one `File` path's folder in Explorer. What are the files called? (README section 5.14.)
@@ -222,7 +228,7 @@ public record MachineInfo(
     bool VramIsLowerBound,                       // true when the value comes from AdapterRAM and may be capped at 4 GB
     IReadOnlyDictionary<string, double> FreeDiskGbByDrive, // drive root ("C:\") -> free GB, for every ready fixed drive
     bool HasNvidiaSmi,                           // true if nvidia-smi ran successfully
-    string? LlamaServerPath,                     // null if not on PATH and not in the main folder's llama.cpp folder
+    string? LlamaServerPath,                     // null if not on PATH, not running, and not in the main folder's llama.cpp folder
     IReadOnlyList<int> PortsInUse,               // endpoint ports (8080, 8081) that already have a listener
     IReadOnlyList<FoundModel> ModelFiles,        // models found in the known model folders, Ollama's included
     string? OllamaFolder,                        // Ollama's model folder if it exists, even with no models in it
@@ -287,9 +293,24 @@ public static class MachineScanner
     // ---- Building blocks. Public, so the wizard and later lessons can ask one question
     // ---- without a full scan (README section 3.4). sources is optional for that reason.
 
-    // where.exe llama-server first. If it finds nothing and mainFolder is not null,
-    // <mainFolder>\llama.cpp\llama-server.exe. Check that the file exists. Never run it.
+    // The order from README section 3.4. The first answer wins, and its place goes in sources:
+    // 1. PATH (where.exe llama-server, or the PATH folders, checked with File.Exists).
+    // 2. FindRunningLlamaServer below.
+    // 3. <mainFolder>\llama.cpp\llama-server.exe, when mainFolder is not null.
+    // Check that the file exists. Never run it.
     public static string? FindLlamaServer(string? mainFolder, IDictionary<string, string>? sources = null)
+    {
+        throw new NotImplementedException(); // students write this
+    }
+
+    // The program path of a llama-server that is already running, or null if none runs.
+    // Process.GetProcessesByName("llama-server") finds them (the name without .exe), and
+    // process.MainModule?.FileName is each one's path. Reading the path starts nothing.
+    // Each Process is IDisposable, so dispose every one. Reading MainModule can throw:
+    // Win32Exception when the process belongs to an administrator or another user, and
+    // InvalidOperationException when it has just stopped. Skip that process and try the next.
+    // The chat and embedding servers are usually the same program, so the first path is enough.
+    public static string? FindRunningLlamaServer(IDictionary<string, string>? sources = null)
     {
         throw new NotImplementedException(); // students write this
     }
@@ -417,6 +438,7 @@ public static class MachineScanner
 - `FindOllamaModels` on a test folder with one manifest whose blob is missing returns an empty list, and `sources` says which manifest was skipped and why. Point `OLLAMA_MODELS` at the test folder, or call the method with its path; never edit Ollama's own folder.
 - `FreeDiskGbByDrive` has a value for each of your fixed drives.
 - `ModelFolders(null)` does not contain the agent's own `models` folder. `ModelFolders(@"C:\Test\LocalAgent")` does, first.
+- With `llama-server` not on `PATH`: start the two servers as in the RAG course, and `FindLlamaServer(null)` returns the running program's path, with the source "running process". Stop the servers, and it returns `null` again.
 - Make a folder with one `.gguf` file in a `models` subfolder, and call `CheckMainFolder` with it. The file is added with `Source = "this agent"`, and `Added` names it. A second call adds nothing.
 
 ### Part D: test the failure paths
@@ -459,7 +481,9 @@ public static class ScanRows
     // Where the review starts. With an earlier scan (Exercise 4, step 6), each key in its
     // UserSetValues takes the earlier value instead of the new scan's, and goes into ChangedByUser,
     // so the table marks it "(you)". For "modelFiles", the earlier files with Source "you" that
-    // still exist are added. Without an earlier scan: the scan unchanged, and ChangedByUser empty.
+    // still exist are added. When the scan found no llama-server but the earlier scan has a path
+    // to a file that still exists, that path is used, with the source "earlier scan" (it is not a
+    // user change). Without an earlier scan: the scan unchanged, and ChangedByUser empty.
     public static ReviewResult CarryOver(MachineInfo scanned, LastScan? earlier)
     {
         throw new NotImplementedException(); // students write this
@@ -552,9 +576,11 @@ public static class InstalledPrompt
     //
     // mainFolder is the one Scan was given: null on a first run.
     // 1. llama-server. Found:     "llama-server [C:\...\llama-server.exe]:"
-    //                  Not found: "llama-server was not found on PATH" (and "or in <main>\llama.cpp"
-    //                              when mainFolder is not null), then
-    //                             "Type the path to llama-server.exe, or press Enter if it is not installed:"
+    //                  Not found: "llama-server was not found on PATH or as a running program"
+    //                              (and "or in <main>\llama.cpp" when mainFolder is not null).
+    //                             "If it is installed, type the path to llama-server.exe, or start the
+    //                              server and type 'rescan'. Press Enter if it is not installed:"
+    //    "rescan" calls MachineScanner.FindLlamaServer again, without a full scan.
     //    Enter keeps the scan's answer. A typed value goes through ScanRows.Apply("llamaServerPath", ...).
     // 2. Models. List ModelFiles, numbered, with Name, size and source. Ollama's models show
     //    Ollama's name, not the sha256 file name.
@@ -1299,7 +1325,11 @@ Work through this table. For each row, write what happened and whether it was co
 | A download interrupted | close the connection halfway (for example with a local server that you stop) | no file under the real name, the `.part` file is removed or reported |
 | No write permission in the target folder | choose a folder you cannot write to | a clear error before the download starts, not after |
 | `llama-server` already listening on port 8080 | start a server on 8080 before the wizard | the wizard says the server is running, offers to use it, and skips the install step for it |
-| `llama-server` not on `PATH` | keep it in a folder that is not on `PATH` and not in the main folder | the scan says where it looked; the typed path is used, saved in `llamaServerPath`, and listed in `userSetValues` |
+| `llama-server` not on `PATH` | keep it in a folder that is not on `PATH` and not in the main folder, with no server running | the scan says where it looked; the typed path is used, saved in `llamaServerPath`, and listed in `userSetValues` |
+| `llama-server` running, not on `PATH` | the same folder, with both servers started first | the scan finds it from the running process, with the source "running process", and the question does not have to ask |
+| Server started during the question | start the servers at the `llama-server` question, then type `rescan` | the path is found without a full scan, and the question shows it |
+| A server the scan may not read | start `llama-server` from a terminal opened as administrator | reading its path fails; the scan skips that process, says why in the sources, and goes on to the main folder |
+| Running last time, not now | complete setup with the server running, stop it, run `/setup` again | the earlier path is used with the source "earlier scan", because the file still exists |
 | Models only in another tool's folder | download one with `llama-server -hf`, or with LM Studio | the scan lists it with its source and its real size, not 0 GB |
 | A vision add-on next to a model | a folder with a model and an `mmproj-*.gguf` file | only the model is listed |
 | A model outside every known folder | put a `.gguf` file in a folder of your own | the scan does not find it; typing its folder in Part F adds it, marked `you` |

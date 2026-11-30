@@ -106,9 +106,17 @@ The scan must not change anything on the machine. This is a deliberate rule, and
 | GPU name and driver | `Win32_VideoController`, `nvidia-smi` | the build named in the install guide |
 | VRAM | `nvidia-smi`, or `AdapterRAM` as a lower bound | the model suggestion |
 | Free and total disk, per drive | `Get-PSDrive` | showing free space at the main-folder question, and checking that a model fits on the main folder's drive |
-| `llama-server` | `where.exe llama-server`, then the main folder's `llama.cpp` folder once a main folder is known | skipping an install step that is not needed |
+| `llama-server` | `where.exe llama-server`, then a `llama-server` process that is already running (`Get-Process`), then the main folder's `llama.cpp` folder once a main folder is known | skipping an install step that is not needed |
 | Model files (`*.gguf`) | the known model folders (table below) | offering a model the user already has |
 | Endpoint ports 8080 and 8081 | `Get-NetTCPConnection -State Listen` | reporting a server that already runs |
+
+**Where the scan looks for `llama-server`.** A user can unzip `llama-server` into any folder, so no fixed list of folders finds it every time. The scan asks in this order, and the first answer wins:
+
+1. **`PATH`.** Package managers such as `winget` and `scoop` put it there.
+2. **A running `llama-server`.** If the user already has the server running, as in the RAG course, Lesson 0, the scan reads the program's path from the running process. That finds it wherever it is installed. It reads a path and starts nothing, so it keeps the rule that the scan never runs a program it finds.
+3. **The main folder's `llama.cpp` folder**, where the install guide tells new users to put it (section 3.7).
+
+Two more answers come from outside the scan. A path found or typed in an earlier setup is used again, if the file still exists (section 3.9). Anything else the user types in the question after the table. Do not make the machine fit the scan instead: adding a folder to `PATH` just so the scan finds it fixes one machine, not the wizard.
 
 **Where the scan looks for models.** The person who installs the finished app is not you. They may have used `llama.cpp`, LM Studio, Ollama, or nothing at all. So the scan checks the folders where those tools keep their models, not only the folders this course uses. Your own machine is the first test case for the list, not the reason for it.
 
@@ -132,7 +140,7 @@ The scan only reads these files. It never moves, renames, copies, or deletes a f
 Four rules for the scan:
 
 - It makes **no network calls**. Nothing leaves the machine, and nothing is looked up online.
-- It **does not run** any program it finds. It checks that a file exists and reads its name. The only programs it runs are read-only system queries (`nvidia-smi`, PowerShell queries).
+- It **does not run** any program it finds. It checks that a file exists and reads its name, or reads the path of a program that is already running. The only programs it runs are read-only system queries (`nvidia-smi`, PowerShell queries).
 - It **does not search the whole disk** for model files. A full search takes minutes and reads folders the user never meant to share with the agent. It checks the known model folders above, and nothing else. A file somewhere else is typed by the user (section 3.9).
 - It runs **without administrator rights**. A probe that needs them is skipped and shown as unknown.
 
@@ -222,7 +230,7 @@ The scan is an estimate of the machine. Some values are wrong (section 5.1), and
 - **Enter accepts the scan. Typing a row's name changes that row**, and Enter at the row keeps its old value. A corrected value is the one saved and used for the suggestion, and the table shows it marked `(you)`.
 - A capped VRAM value is asked for first, before the rest, with a clear prompt: "VRAM: at least 4 GB (Windows caps this value). Enter keeps 4, or type the value from your GPU's specification."
 - **After the table, the wizard asks what is installed**, one question for `llama-server` and one for models. These are the two scans most likely to miss, because the user may keep them anywhere:
-  - `llama-server`: Enter keeps the path the scan found. A typed path to `llama-server.exe` replaces it. `none` means it is not installed.
+  - `llama-server`: Enter keeps the path the scan found. A typed path to `llama-server.exe` replaces it. `none` means it is not installed. When nothing was found, the question names the three places the scan looked, and says that starting the server first also lets the scan find it.
   - Models: the wizard lists the models it found, with name, size and source, Ollama's models included. Enter keeps the list. A typed path to a `.gguf` file, or to a folder that holds some, adds them, and the question is asked again. `none` means no model is installed.
   - When the scan found nothing, the question lists the places it looked, and Enter means none. The user then knows why nothing was found, and what to type.
   - `none` is a valid answer, not an error. The install guide keeps the step for it (section 3.7), and the download offer follows.
@@ -232,7 +240,7 @@ The scan is an estimate of the machine. Some values are wrong (section 5.1), and
 **An earlier scan.** At the end of a completed setup, the wizard also saves the verified scan to `%LOCALAPPDATA%\LocalAgent\last-scan.json`: the date, the main folder the user confirmed, the facts after the user's corrections, and `userSetValues`. It reads that file at the start of every setup run.
 
 - **Why a second file, and why there.** `settings.json` sits next to the executable, so it is gone when the app is installed again in a new folder. The main folder cannot be found without knowing where it is. `%LOCALAPPDATA%` is the fixed place Windows gives each user for app data on one machine, and a hardware scan belongs to one machine. It is the local folder, not the roaming one, so the file never follows the user to another PC.
-- **What it is used for.** Its main folder, if the folder still exists, is the folder the scan checks and the default answer to the main-folder question. A real value, not a guess. A value the user corrected last time is used again instead of the new scan's value, listed in the changed rows, and shown before the table, so the user can change it back.
+- **What it is used for.** Its main folder, if the folder still exists, is the folder the scan checks and the default answer to the main-folder question. A real value, not a guess. A value the user corrected last time is used again instead of the new scan's value, listed in the changed rows, and shown before the table, so the user can change it back. And when the new scan finds no `llama-server`, for example because the server ran during the last setup but not now, the earlier path is used if the file still exists, with the source `earlier scan`.
 - **What it is not.** It holds no answer the user has not seen, and no secret. A file that cannot be read gives a warning, setup runs as a first run, and the file is left on disk. A cancelled setup leaves it unchanged.
 
 ### 3.10 Where the code goes
