@@ -18,12 +18,14 @@ Use this list before you mark the lesson complete. Each item is something you ca
 
 - [ ] The scan runs by itself, before the first question, and reports one tick line per probe through its `progress` callback. The scanner itself never calls `Console`.
 - [ ] On a first run, the scan gets `null` as its main folder, never the default. The agent's own folders are then not checked, and free space is read for every drive.
-- [ ] Each building block (`FindLlamaServer`, `ModelFolders`, `FindModels`, `FreeDiskByDrive`, `FindOllamaFolder`, `CheckMainFolder`) can be called on its own, and at least one caller does that without a full scan.
+- [ ] Each building block (`FindLlamaServer`, `ModelFolders`, `FindModels`, `FreeDiskByDrive`, `FindOllamaFolder`, `FindOllamaModels`, `CheckMainFolder`) can be called on its own, and at least one caller does that without a full scan.
 - [ ] The scan uses only read-only commands and does not need administrator rights.
 - [ ] The scan makes no network call, runs no program it finds, and checks only the known model folders from README section 3.4 for model files, never the whole disk.
 - [ ] I can say, for each known model folder, which tool an end user would have used to fill it.
 - [ ] Model files stored as links show their real size, not 0 GB, and no `mmproj-*` file is listed as a model.
-- [ ] An installed Ollama is reported, and none of its files are listed.
+- [ ] Ollama's models are listed by Ollama's name (`qwen3:4b`), read from its manifests, with their real size and the `blobs` file as the path.
+- [ ] A manifest whose file is missing, or does not start with `GGUF`, is skipped, and the sources say why.
+- [ ] Nothing in another tool's folder is written, moved, copied, or deleted. I can name the line in my code that would do it, and there is none.
 - [ ] Every external command runs with a timeout, and a timeout does not stop the wizard.
 - [ ] A missing `nvidia-smi` is a normal result, and the wizard continues.
 - [ ] The scanner returns `null` for any fact it cannot read. It never invents a value.

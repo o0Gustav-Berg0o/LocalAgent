@@ -6,6 +6,7 @@ using System.Net.NetworkInformation;    // IPGlobalProperties, NetworkInformatio
 using System.Runtime.InteropServices;   // RuntimeInformation
 using System.Runtime.Versioning;        // SupportedOSPlatform
 using System.Security;                  // SecurityException
+using System.Text.Json;                 // JsonDocument, JsonException (Ollama's manifests)
 using Microsoft.Win32;                  // Registry
 
 namespace LocalAgent.Features.FirstRun
@@ -62,11 +63,13 @@ namespace LocalAgent.Features.FirstRun
             var portsInUse = ReadListeningPorts(sources);
             Tick("portsInUse", true, $"ports in use: {portsInUse.Count}");
 
-            var modelFiles = FindModels(ModelFolders(mainFolder), sources);
-            Tick("modelFiles", modelFiles.Count > 0, $"model files: {modelFiles.Count}");
-
             var ollamaFolder = FindOllamaFolder(sources);
-            Tick("ollamaFolder", ollamaFolder is not null, $"Ollama: {(ollamaFolder is null ? "not found" : "found")}");
+            Tick("ollamaFolder", ollamaFolder is not null, $"Ollama: {ollamaFolder ?? "not found"}");
+
+            // Model files in the known folders, then Ollama's models from its manifests.
+            IReadOnlyList<FoundModel> ollamaModels = ollamaFolder is null ? [] : FindOllamaModels(ollamaFolder, sources);
+            IReadOnlyList<FoundModel> modelFiles = [.. FindModels(ModelFolders(mainFolder), sources), .. ollamaModels];
+            Tick("modelFiles", modelFiles.Count > 0, $"models: {modelFiles.Count}, {ollamaModels.Count} of them from Ollama");
 
             return new MachineInfo(osName, cpuName, cpuCores, totalRamGb, gpuName, vramGb,
                 vramIsLowerBound, freeDisk, hasNvidiaSmi, llamaServerPath, portsInUse, modelFiles,
@@ -458,7 +461,7 @@ namespace LocalAgent.Features.FirstRun
                             continue;
 
                         if (seenFiles.Add(path))
-                            found.Add(new FoundModel(path, RealSizeGb(path), source));
+                            found.Add(new FoundModel(Path.GetFileName(path), path, RealSizeGb(path), source));
                     }
 
                     searched.Add(folder);
@@ -501,21 +504,161 @@ namespace LocalAgent.Features.FirstRun
 
         // ---------- Ollama ----------
 
-        // Ollama stores its models as blobs without model names, so they are not listed
-        // (README section 3.4). Only the folder is reported, so the wizard can say why.
+        // Ollama's model folder: OLLAMA_MODELS if it is set, otherwise %USERPROFILE%\.ollama\models.
+        // The folder is reported even when it holds no models, so the wizard can say so.
         public static string? FindOllamaFolder(IDictionary<string, string>? sources = null)
         {
-            var folder = Env("OLLAMA_MODELS")
+            var custom = Env("OLLAMA_MODELS");
+            var folder = custom
                 ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ollama", "models");
 
             if (Directory.Exists(folder))
             {
-                Note(sources, "ollamaFolder", "found; its models are not listed");
+                Note(sources, "ollamaFolder", custom is null ? "Ollama's default folder" : "OLLAMA_MODELS");
                 return folder;
             }
 
             Note(sources, "ollamaFolder", "not found");
             return null;
+        }
+
+        // Ollama's models, read from its manifests (README section 5.14). Ollama keeps each model
+        // in "blobs" under its checksum, with no name and no extension. Each file under "manifests"
+        // is one model: its folders give the name, and its JSON names the file in "blobs".
+        // Read only: nothing in Ollama's folder is written, moved, copied, or deleted.
+        public static IReadOnlyList<FoundModel> FindOllamaModels(string ollamaFolder, IDictionary<string, string>? sources = null)
+        {
+            var found = new List<FoundModel>();
+            var skipped = 0;
+            var manifests = Path.Combine(ollamaFolder, "manifests");
+
+            // One skipped model is recorded, and the others still count.
+            void Skip(string name, string why)
+            {
+                Note(sources, $"ollamaModels {name}", $"skipped: {why}");
+                skipped++;
+            }
+
+            if (!Directory.Exists(manifests))
+            {
+                Note(sources, "ollamaModels", "no manifests folder");
+                return found;
+            }
+
+            List<string> files;
+            try
+            {
+                var options = new System.IO.EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
+                files = Directory.EnumerateFiles(manifests, "*", options).ToList();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Note(sources, "ollamaModels", $"failed: {ex.Message}");
+                return found;
+            }
+
+            foreach (var manifest in files)
+            {
+                var name = OllamaName(manifests, manifest);
+
+                try
+                {
+                    // The digest of the layer that holds the model, for example "sha256:3e4c...".
+                    // The other layers hold the prompt template, the licence, and the parameters.
+                    using var json = JsonDocument.Parse(File.ReadAllText(manifest));
+                    string? digest = null;
+                    foreach (var layer in json.RootElement.GetProperty("layers").EnumerateArray())
+                    {
+                        if (layer.TryGetProperty("mediaType", out var type)
+                            && type.GetString() == "application/vnd.ollama.image.model"
+                            && layer.TryGetProperty("digest", out var value))
+                        {
+                            digest = value.GetString();
+                            break;
+                        }
+                    }
+
+                    // Parse, do not trust: the digest becomes part of a path, so it must be
+                    // exactly "sha256:" and 64 hex digits, with nothing that could leave "blobs".
+                    if (digest is null)
+                    {
+                        Skip(name, "no model layer in the manifest");
+                        continue;
+                    }
+
+                    if (!IsSha256Digest(digest))
+                    {
+                        Skip(name, $"the digest is not a sha256 value: {digest}");
+                        continue;
+                    }
+
+                    // "sha256:3e4c..." is stored as the file "sha256-3e4c...".
+                    var blob = Path.Combine(ollamaFolder, "blobs", digest.Replace(':', '-'));
+                    if (!File.Exists(blob))
+                    {
+                        Skip(name, "its file in blobs is missing");
+                        continue;
+                    }
+
+                    if (!StartsWithGguf(blob))
+                    {
+                        Skip(name, "its file is not a GGUF file");
+                        continue;
+                    }
+
+                    found.Add(new FoundModel(name, blob, RealSizeGb(blob), "Ollama"));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                           or JsonException or KeyNotFoundException or InvalidOperationException)
+                {
+                    // A manifest that cannot be read, is not JSON, or has another shape.
+                    Skip(name, ex.Message);
+                }
+            }
+
+            Note(sources, "ollamaModels", skipped == 0
+                ? $"{found.Count} from manifests"
+                : $"{found.Count} from manifests, {skipped} skipped");
+            return found;
+        }
+
+        // The name Ollama shows for a manifest file. The path under "manifests" is
+        // registry\namespace\model\tag:
+        //   registry.ollama.ai\library\qwen3\4b  -> "qwen3:4b"
+        //   registry.ollama.ai\someone\model\q4  -> "someone/model:q4"
+        //   hf.co\someone\model\Q4_K_M           -> "hf.co/someone/model:Q4_K_M"
+        private static string OllamaName(string manifestsFolder, string manifestFile)
+        {
+            var parts = Path.GetRelativePath(manifestsFolder, manifestFile).Split(Path.DirectorySeparatorChar);
+            if (parts.Length < 3)
+                return string.Join('/', parts);
+
+            var registry = parts[0];
+            var space = string.Join('/', parts[1..^2]);
+            var model = parts[^2];
+            var tag = parts[^1];
+
+            var prefix = registry == "registry.ollama.ai"
+                ? (space is "" or "library" ? "" : space + "/")
+                : $"{registry}/{(space == "" ? "" : space + "/")}";
+
+            return $"{prefix}{model}:{tag}";
+        }
+
+        // True for "sha256:" followed by exactly 64 lowercase hex digits (0-9, a-f).
+        private static bool IsSha256Digest(string digest) =>
+            digest.Length == 71
+            && digest.StartsWith("sha256:", StringComparison.Ordinal)
+            && digest[7..].All(char.IsAsciiHexDigitLower);
+
+        // True when the file's first four bytes are "GGUF", the magic number of the GGUF format.
+        // Only four bytes are read, so a 17 GB file costs nothing.
+        private static bool StartsWithGguf(string path)
+        {
+            using var stream = File.OpenRead(path);
+            var head = new byte[4];
+            return stream.ReadAtLeast(head, 4, throwOnEndOfStream: false) == 4
+                && head.AsSpan().SequenceEqual("GGUF"u8);
         }
 
         // ---------- After the main-folder question ----------
@@ -534,7 +677,7 @@ namespace LocalAgent.Features.FirstRun
                 .ToList();
 
             foreach (var model in newModels)
-                added.Add($"model {Path.GetFileName(model.Path)}, found in the main folder");
+                added.Add($"model {model.Name}, found in the main folder");
 
             var llamaServerPath = info.LlamaServerPath;
             if (llamaServerPath is null && File.Exists(LlamaServerIn(mainFolder)))

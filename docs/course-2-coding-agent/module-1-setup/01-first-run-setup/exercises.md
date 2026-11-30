@@ -178,8 +178,19 @@ $modelFolders | Where-Object { Test-Path -LiteralPath $_ } |
     ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -Filter *.gguf -ErrorAction SilentlyContinue } |
     Select-Object Name, LinkType, Length, DirectoryName
 
-# Is Ollama's model folder there? Its files have no model names, so the scan does not list them.
-Test-Path "$env:USERPROFILE\.ollama\models"
+# Ollama: each file under manifests is one model; its model layer names a file in blobs (README section 5.14).
+$ollama = if ($env:OLLAMA_MODELS) { $env:OLLAMA_MODELS } else { "$env:USERPROFILE\.ollama\models" }
+if (Test-Path -LiteralPath "$ollama\manifests") {
+    Get-ChildItem -LiteralPath "$ollama\manifests" -Recurse -File | ForEach-Object {
+        $layer = (Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json).layers |
+            Where-Object mediaType -eq 'application/vnd.ollama.image.model'
+        [pscustomobject]@{
+            Model  = "$($_.Directory.Name):$($_.Name)"
+            SizeGB = [math]::Round($layer.size / 1GB, 2)
+            File   = Join-Path "$ollama\blobs" ($layer.digest -replace ':', '-')
+        }
+    }
+}
 ```
 
 **Observe**
@@ -188,6 +199,7 @@ Test-Path "$env:USERPROFILE\.ollama\models"
 - Why does the `where.exe` check not run `llama-server` to ask its version? (Hint: section 3.4, the rule about programs the scan finds.)
 - If you downloaded models with `llama-server -hf` in the RAG course, they are in the Hugging Face cache. What do `LinkType` and `Length` show for them? Where is the real file, and how big is it? (README section 5.12.)
 - Which of your own models, if any, are outside every folder in the list? An end user can have the same problem. Where in the wizard do they fix it?
+- If you have Ollama: why does the `*.gguf` command find nothing in its folder, while the manifest command lists models? Open one `File` path's folder in Explorer. What are the files called? (README section 5.14.)
 
 **Checkpoint:** you have written down the outputs of all the commands, and you can explain why the `AdapterRAM` value can be wrong (section 5.1 of the README).
 
@@ -212,15 +224,17 @@ public record MachineInfo(
     bool HasNvidiaSmi,                           // true if nvidia-smi ran successfully
     string? LlamaServerPath,                     // null if not on PATH and not in the main folder's llama.cpp folder
     IReadOnlyList<int> PortsInUse,               // endpoint ports (8080, 8081) that already have a listener
-    IReadOnlyList<FoundModel> ModelFiles,        // *.gguf files found in the known model folders
-    string? OllamaFolder,                        // Ollama's model folder if it exists; its models are not listed
+    IReadOnlyList<FoundModel> ModelFiles,        // models found in the known model folders, Ollama's included
+    string? OllamaFolder,                        // Ollama's model folder if it exists, even with no models in it
     IReadOnlyDictionary<string, string> Sources  // fact name -> where it was read, shown in the verify step
 );
 
-// One model file. Source is the name from README section 3.4 ("llama.cpp", "LM Studio",
-// "this agent"), or "you" for a file the user typed. SizeGb is the real file's size,
-// after following a link (README section 5.12), or null if it could not be read.
-public record FoundModel(string Path, double? SizeGb, string Source);
+// One model file. Name is what the user sees: the file name, or Ollama's name ("qwen3:4b"),
+// because an Ollama file is called sha256-... (README section 5.14). Path is the file itself,
+// the one llama-server -m gets. Source is the name from README section 3.4 ("llama.cpp",
+// "LM Studio", "Ollama", "this agent"), or "you" for a file the user typed. SizeGb is the real
+// file's size, after following a link (README section 5.12), or null if it could not be read.
+public record FoundModel(string Name, string Path, double? SizeGb, string Source);
 ```
 
 *Why nullable fields:* a machine can be missing any of these facts. A field that is not nullable forces you to invent a value, and an invented value is worse than "unknown", because the suggestion table will treat it as true.
@@ -259,8 +273,9 @@ public static class MachineScanner
         var freeDisk = FreeDiskByDrive(sources);
 
         var llamaServerPath = FindLlamaServer(mainFolder, sources);
-        var modelFiles = FindModels(ModelFolders(mainFolder), sources);
         var ollamaFolder = FindOllamaFolder(sources);
+        IReadOnlyList<FoundModel> ollamaModels = ollamaFolder is null ? [] : FindOllamaModels(ollamaFolder, sources);
+        IReadOnlyList<FoundModel> modelFiles = [.. FindModels(ModelFolders(mainFolder), sources), .. ollamaModels];
 
         // Add the other helpers the same way: TryReadCpu, TryReadPortsInUse.
         // Each returns a value or null.
@@ -320,8 +335,24 @@ public static class MachineScanner
     }
 
     // OLLAMA_MODELS if it is set, otherwise %USERPROFILE%\.ollama\models. The folder if it exists,
-    // otherwise null. Its files are not read.
+    // otherwise null.
     public static string? FindOllamaFolder(IDictionary<string, string>? sources = null)
+    {
+        throw new NotImplementedException(); // students write this
+    }
+
+    // Ollama's models, read from its manifests (README section 5.14). For each file under
+    // <ollamaFolder>\manifests:
+    // 1. The name: the folder is the model, the file is the tag ("qwen3:4b"). A namespace other
+    //    than "library" goes in front ("someone/model:tag").
+    // 2. Parse the JSON (System.Text.Json's JsonDocument is enough). Find the layer whose
+    //    "mediaType" is "application/vnd.ollama.image.model", and read its "digest".
+    // 3. The file is <ollamaFolder>\blobs\ plus the digest, with "-" in place of ":".
+    // 4. Skip the model, and record why in sources, if the JSON cannot be read, there is no model
+    //    layer, the digest is not exactly "sha256:" and 64 hex digits (it becomes part of a path),
+    //    the file is missing, or its first four bytes are not "GGUF".
+    // Source is "Ollama". Read only: never write to, move, or delete anything in Ollama's folder.
+    public static IReadOnlyList<FoundModel> FindOllamaModels(string ollamaFolder, IDictionary<string, string>? sources = null)
     {
         throw new NotImplementedException(); // students write this
     }
@@ -382,6 +413,8 @@ public static class MachineScanner
 **Checkpoint:** run `MachineScanner.Scan(null, Console.WriteLine)` from a temporary console entry point (or a unit test). That is a first run: no main folder is known yet.
 - It returns a `MachineInfo` on your machine, with a value for every fact you can read, and `null` for any you cannot. Compare the result with the Part A outputs, and check that each value has a source.
 - Every model file Part A found in another tool's folder is in `ModelFiles`, with its real size, not 0 GB, and no `mmproj-*` file is in the list.
+- If you have Ollama: every model the Part A manifest command listed is in `ModelFiles`, with Ollama's name (`qwen3:4b`), `Source = "Ollama"`, and a `Path` under `blobs`.
+- `FindOllamaModels` on a test folder with one manifest whose blob is missing returns an empty list, and `sources` says which manifest was skipped and why. Point `OLLAMA_MODELS` at the test folder, or call the method with its path; never edit Ollama's own folder.
 - `FreeDiskGbByDrive` has a value for each of your fixed drives.
 - `ModelFolders(null)` does not contain the agent's own `models` folder. `ModelFolders(@"C:\Test\LocalAgent")` does, first.
 - Make a folder with one `.gguf` file in a `models` subfolder, and call `CheckMainFolder` with it. The file is added with `Source = "this agent"`, and `Added` names it. A second call adds nothing.
@@ -442,8 +475,8 @@ public static class ScanRows
     // Checks one typed value for one row. Returns the updated facts, or an error to show.
     // RAM and VRAM: a positive number. A typed VRAM value sets VramIsLowerBound to false.
     // "llamaServerPath" (Part F): "none" sets it to null. Otherwise an existing file named llama-server.exe.
-    // "modelFiles" (Part F): "none" empties the list. A .gguf file joins ModelFiles with Source "you",
-    //   and its size from MachineScanner.RealSizeGb. A folder: MachineScanner.FindModels with
+    // "modelFiles" (Part F): "none" empties the list. A .gguf file joins ModelFiles with its file
+    //   name as Name, Source "you", and its size from MachineScanner.RealSizeGb. A folder: MachineScanner.FindModels with
     //   [("you", folder)], so the rules are the scan's own. A file already in the list is not added twice.
     //   A path with no .gguf file in it is an error, with the path in the message.
     public static (MachineInfo Info, string? Error) Apply(MachineInfo info, string key, string typed)
@@ -523,10 +556,11 @@ public static class InstalledPrompt
     //                              when mainFolder is not null), then
     //                             "Type the path to llama-server.exe, or press Enter if it is not installed:"
     //    Enter keeps the scan's answer. A typed value goes through ScanRows.Apply("llamaServerPath", ...).
-    // 2. Models. List ModelFiles, numbered, with name, size and source. If OllamaFolder is set, say
-    //    that Ollama is installed and its models are not listed (README section 3.4).
+    // 2. Models. List ModelFiles, numbered, with Name, size and source. Ollama's models show
+    //    Ollama's name, not the sha256 file name.
     //    Files found:    "Enter keeps this list. Type a path to add a .gguf file or a folder, or 'none':"
-    //    Nothing found:  list MachineScanner.ModelFolders(mainFolder), then
+    //    Nothing found:  list MachineScanner.ModelFolders(mainFolder), and the Ollama folder if
+    //                    OllamaFolder is set ("Ollama is installed, but has no models."), then
     //                    "Type a path to a .gguf file or a folder, or press Enter if you have no model:"
     //    A typed path goes through ScanRows.Apply("modelFiles", ...). On success, show the list
     //    again and ask again. On an error, show it and ask again. Enter ends the question.
@@ -539,7 +573,17 @@ public static class InstalledPrompt
 }
 ```
 
-What the model question can look like on a first run when nothing was found (paths are illustrative). No main folder is known yet, so the agent's own `models` folder is not in the list:
+What the model question can look like when models were found, Ollama's included (values are illustrative):
+
+```text
+Models found:
+  1  Qwen3VL-4B-Instruct-Q4_K_M.gguf    2.3 GB   llama.cpp
+  2  qwen2.5-coder:7b                   4.4 GB   Ollama
+  3  qwen3:4b                           2.3 GB   Ollama
+Enter keeps this list. Type a path to add a .gguf file or a folder, or 'none':
+```
+
+And on a first run when nothing was found. No main folder is known yet, so the agent's own `models` folder is not in the list:
 
 ```text
 No model files found. The scan looked in:
@@ -547,7 +591,7 @@ No model files found. The scan looked in:
   C:\Users\you\AppData\Local\llama.cpp
   C:\Users\you\.lmstudio\models
   C:\Users\you\.cache\lm-studio\models
-Ollama is installed. Its models are stored without file names, so they are not listed.
+  C:\Users\you\.ollama\models (Ollama is installed, but has no models)
 Type a path to a .gguf file or a folder, or press Enter if you have no model:
 ```
 
@@ -1260,7 +1304,9 @@ Work through this table. For each row, write what happened and whether it was co
 | A vision add-on next to a model | a folder with a model and an `mmproj-*.gguf` file | only the model is listed |
 | A model outside every known folder | put a `.gguf` file in a folder of your own | the scan does not find it; typing its folder in Part F adds it, marked `you` |
 | Nothing installed | answer `none` to both questions in Part F | no error; the install guide keeps both steps, and the download is offered |
-| Ollama installed | a machine with Ollama's model folder | the wizard says Ollama was found, and lists none of its files |
+| Ollama installed | a machine with models pulled in Ollama | each is listed with Ollama's name (`qwen3:4b`), its real size, and `Ollama` as the source; the file path is under `blobs` |
+| A broken Ollama manifest | a test folder, set as `OLLAMA_MODELS`, with one manifest whose blob does not exist | that model is skipped, `sources` says why, and the scan continues |
+| An Ollama model chosen | accept an Ollama model when the guide offers a found model | `chatModelFile` holds its `blobs` path, and nothing in Ollama's folder changed. Start `llama-server -m` with that path by hand, then run the endpoint check (Exercise 8) to see whether it loads |
 | First run, nothing known | no `settings.json`, no `last-scan.json` | `Scan` gets `null`; the agent's own folders are not in the "looked in" list; free space is shown for every drive |
 | New install of the app | delete `settings.json`, keep `last-scan.json` | the earlier scan is named, its main folder is the default, and a corrected value is used again, marked `(you)` |
 | Earlier main folder is gone | delete the folder that `last-scan.json` names | the wizard says the folder no longer exists, and scans with no main folder |

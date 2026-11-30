@@ -117,15 +117,17 @@ The scan must not change anything on the machine. This is a deliberate rule, and
 | This agent | the main folder's `models` folder, once a main folder is known | models the wizard downloaded |
 | `llama.cpp` downloads (`llama-server -hf`) | `LLAMA_CACHE`, `HF_HUB_CACHE` and `HF_HOME\hub` if they are set; `%USERPROFILE%\.cache\huggingface\hub`; `%LOCALAPPDATA%\llama.cpp` (older builds) | `.gguf` files in `snapshots` subfolders, stored as links (section 5.12) |
 | LM Studio | `%USERPROFILE%\.lmstudio\models`; `%USERPROFILE%\.cache\lm-studio\models` (older versions) | `.gguf` files in publisher and model subfolders |
-| Ollama | `OLLAMA_MODELS` if it is set, otherwise `%USERPROFILE%\.ollama\models` | detected, not listed: Ollama stores models without file names |
+| Ollama | `OLLAMA_MODELS` if it is set, otherwise `%USERPROFILE%\.ollama\models` | files without names in `blobs`; the `manifests` folder says which file is which model (section 5.14) |
 
-A folder that does not exist is skipped. The scan searches each folder and its subfolders, leaves out `mmproj-*` files (vision add-ons, not models), and records each file's path, real size, and source. Anything outside these folders the user types in the next step (section 3.9).
+A folder that does not exist is skipped. The scan searches each folder and its subfolders, leaves out `mmproj-*` files (vision add-ons, not models), and records each file's name, path, real size, and source. For Ollama it reads the manifests instead, and the name is Ollama's own, for example `qwen3:4b`. Anything outside these folders the user types in the next step (section 3.9).
 
-**Important:** these folders belong to other programs, and they change between versions. Before you ship a version of this wizard, check them on a current install of each tool.
+The scan only reads these files. It never moves, renames, copies, or deletes a file that belongs to another tool. A model the user picks is used where it is, so a 17 GB file is not copied into the main folder.
+
+**Important:** these folders, and Ollama's manifest format, belong to other programs, and they change between versions. Before you ship a version of this wizard, check them on a current install of each tool.
 
 **No main folder on a first run.** The scan runs before any question, so on a first run nobody has chosen a main folder yet. The scan must not invent one. It takes the main folder it knows (the saved one, or the one from an earlier scan, section 3.9), or none. With none, it skips the agent's own `models` and `llama.cpp` folders. After the main-folder question, the wizard checks only the chosen folder, and adds anything it finds there. Free disk is read for every drive, so it is already known for whichever drive the user picks (section 5.13).
 
-**Small methods, one scan.** The full scan is built from public methods, one per question: where is `llama-server`, which model folders are known, which models are in these folders, how much space is free per drive, is Ollama installed. The wizard and later lessons call one of them on its own, without a full scan. For example: after the main-folder question, or when the user types a folder in the verify step.
+**Small methods, one scan.** The full scan is built from public methods, one per question: where is `llama-server`, which model folders are known, which models are in these folders, how much space is free per drive, where is Ollama, which models does Ollama have. The wizard and later lessons call one of them on its own, without a full scan. For example: after the main-folder question, or when the user types a folder in the verify step.
 
 Four rules for the scan:
 
@@ -221,7 +223,7 @@ The scan is an estimate of the machine. Some values are wrong (section 5.1), and
 - A capped VRAM value is asked for first, before the rest, with a clear prompt: "VRAM: at least 4 GB (Windows caps this value). Enter keeps 4, or type the value from your GPU's specification."
 - **After the table, the wizard asks what is installed**, one question for `llama-server` and one for models. These are the two scans most likely to miss, because the user may keep them anywhere:
   - `llama-server`: Enter keeps the path the scan found. A typed path to `llama-server.exe` replaces it. `none` means it is not installed.
-  - Models: the wizard lists the files it found, with size and source, and says when Ollama is installed. Enter keeps the list. A typed path to a `.gguf` file, or to a folder that holds some, adds them, and the question is asked again. `none` means no model is installed.
+  - Models: the wizard lists the models it found, with name, size and source, Ollama's models included. Enter keeps the list. A typed path to a `.gguf` file, or to a folder that holds some, adds them, and the question is asked again. `none` means no model is installed.
   - When the scan found nothing, the question lists the places it looked, and Enter means none. The user then knows why nothing was found, and what to type.
   - `none` is a valid answer, not an error. The install guide keeps the step for it (section 3.7), and the download offer follows.
 - A value the user corrected is listed in `userSetValues` in the config. A later rescan (`/setup --rescan`, a stretch task in the exercises) asks before it replaces that value.
@@ -354,6 +356,14 @@ These are the mistakes that cost people hours. Read them before the lab.
 
 **5.13 A main folder the scan made up.** On a first run, the easy code passes the default main folder to the scan as if the user had chosen it. Two things then go wrong. The free space is measured on the default's drive, and the user picks another drive. Or the user picks an existing folder from an earlier install, and its models are never looked at. The scan takes `null` when no main folder is known, reads free space for every drive, and the wizard checks the chosen folder after the question (section 3.4).
 
+**5.14 Models without names: Ollama.** A search for `*.gguf` finds nothing in Ollama's folder, even when it holds many gigabytes of models. Ollama keeps each file in `blobs`, named after its checksum (`sha256-3e4c...`), with no file extension. The `manifests` folder says which is which:
+
+1. Each file under `manifests\<registry>\<namespace>\<model>\` is one model, and the file name is the tag. `manifests\registry.ollama.ai\library\qwen3\4b` is `qwen3:4b`. Ollama leaves out the namespace `library` in names; another namespace stays, for example `someone/model:tag`.
+2. The file is JSON. Its `layers` list holds one layer whose `mediaType` is `application/vnd.ollama.image.model`. That layer's `digest`, for example `sha256:3e4c...`, names the model file.
+3. The model file is `blobs\sha256-3e4c...`: the same digest, with `-` in place of `:`.
+
+The file is an ordinary GGUF file, and its first four bytes are `GGUF`. Check them anyway: parse, do not trust. Check the digest too: it becomes part of a path, so it must be exactly `sha256:` and 64 hex digits, with nothing like `..\` that could point outside `blobs`. A manifest whose digest is wrong, whose file is missing, or whose file does not start with `GGUF`, is skipped, and the reason goes in the sources. Ollama sometimes changes a model in ways `llama-server` cannot load, so the endpoint check in Exercise 8 is the real test. If the user removes the model in Ollama, the file is gone: `llama-server` cannot start with it, and the next `/setup` no longer lists it.
+
 ---
 
 ## 6. Glossary
@@ -369,6 +379,7 @@ These are the mistakes that cost people hours. Read them before the lab.
 - **Main folder:** the agent's own folder for sessions, logs, and models. Chosen once, in setup.
 - **Working folder:** the project the agent reads and edits. Chosen at every start.
 - **Verify step:** the screen where the user checks each scanned value and changes any that are wrong.
+- **Manifest (Ollama):** a small JSON file that names an Ollama model and points to its file in `blobs` by checksum.
 - **Earlier scan:** the verified scan from the last completed setup, kept in `%LOCALAPPDATA%\LocalAgent\last-scan.json`, so a new install can find the main folder and the user's corrections.
 
 ---
